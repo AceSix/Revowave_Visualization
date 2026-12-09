@@ -62,7 +62,7 @@ public class FrameRateDisplay : MonoBehaviour
         if (!visible || SuppressDraw) return;
         if (visualizer == null) visualizer = FindAnyObjectByType<WaveformVisualizer>();
         windowRect.height = (visualizer != null && visualizer.StatusText != "") ? 100 : 80;
-        windowRect.width = (visualizer != null && visualizer.StatusText != "") ? 430 : 270;
+        windowRect.width = (visualizer != null && visualizer.StatusText != "") ? 320 : 270;
         windowRect = GUI.Window(GetInstanceID(), windowRect, DrawWindow, "Info");
     }
 

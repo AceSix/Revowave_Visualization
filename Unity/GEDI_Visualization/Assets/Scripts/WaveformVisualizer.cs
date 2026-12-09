@@ -49,11 +49,10 @@ public partial class WaveformVisualizer : MonoBehaviour
     }
 
     [Header("Aggregation comparison")]
-    [Tooltip("Optional UI button that switches between aggregation strategies (GMM / Grid)")]
-    public Button toggleAggregation;
-    public KeyCode aggregationKey = KeyCode.G;
-    [Tooltip("Saves the current view once per aggregation strategy, from the same camera")]
-    public KeyCode captureKey = KeyCode.P;
+    [Tooltip("Dropdown that picks the aggregation strategy (GMM / Grid). Left empty, one is created under the scale button.")]
+    public Dropdown aggregationDropdown;
+    [Tooltip("Button that saves the current view once per aggregation strategy, from the same camera. Left empty, one is created.")]
+    public Button captureButton;
     [Range(1, 4)] public int captureSuperSize = 2;
     public bool hideUIDuringCapture = true;
 
@@ -152,8 +151,89 @@ public partial class WaveformVisualizer : MonoBehaviour
 
         if (toggleDataScale != null)
             toggleDataScale.onClick.AddListener(ChangeDataScale);
-        if (toggleAggregation != null)
-            toggleAggregation.onClick.AddListener(ChangeAggregation);
+        CreateComparisonControls();
+    }
+
+    /// <summary>
+    /// Sets up the aggregation dropdown and the capture button. Controls assigned in
+    /// the Inspector are used as they are; missing ones are created at runtime under
+    /// the scale button, copying its size and look, so the scene file needs no edits.
+    /// </summary>
+    private void CreateComparisonControls()
+    {
+        RectTransform anchor = toggleDataScale != null ? toggleDataScale.GetComponent<RectTransform>() : null;
+        Canvas canvas = toggleDataScale != null ? toggleDataScale.GetComponentInParent<Canvas>() : null;
+        if ((aggregationDropdown == null || captureButton == null) && canvas == null)
+        {
+            Debug.LogWarning("No canvas found for the aggregation controls; assign them in the Inspector.");
+            return;
+        }
+
+        DefaultControls.Resources resources = new DefaultControls.Resources();
+        Image anchorImage = toggleDataScale != null ? toggleDataScale.GetComponent<Image>() : null;
+        if (anchorImage != null)
+        {
+            resources.standard = anchorImage.sprite;
+            resources.background = anchorImage.sprite;
+            resources.inputField = anchorImage.sprite;
+        }
+        Text anchorText = toggleDataScale != null ? toggleDataScale.GetComponentInChildren<Text>() : null;
+
+        int slot = 1;
+        if (aggregationDropdown == null && strategies.Length > 1)
+        {
+            GameObject go = DefaultControls.CreateDropdown(resources);
+            go.name = "AggregationDropdown";
+            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
+            aggregationDropdown = go.GetComponent<Dropdown>();
+            CopyTextStyle(go, anchorText);
+        }
+        if (captureButton == null && strategies.Length > 1)
+        {
+            GameObject go = DefaultControls.CreateButton(resources);
+            go.name = "CaptureComparisonButton";
+            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
+            captureButton = go.GetComponent<Button>();
+            CopyTextStyle(go, anchorText);
+            Text label = go.GetComponentInChildren<Text>();
+            if (label != null) label.text = "Capture comparison";
+        }
+
+        if (aggregationDropdown != null)
+        {
+            aggregationDropdown.ClearOptions();
+            aggregationDropdown.AddOptions(new List<string>(strategyNames));
+            aggregationDropdown.SetValueWithoutNotify(aggregationIndex);
+            aggregationDropdown.onValueChanged.AddListener(SetAggregation);
+        }
+        if (captureButton != null)
+        {
+            captureButton.onClick.AddListener(() => { if (!capturing) StartCoroutine(CaptureComparison()); });
+        }
+    }
+
+    private static void PlaceBelow(RectTransform rt, RectTransform anchor, Transform parent, int slot)
+    {
+        rt.SetParent(anchor != null ? anchor.parent : parent, false);
+        if (anchor == null) return;
+        rt.anchorMin = anchor.anchorMin;
+        rt.anchorMax = anchor.anchorMax;
+        rt.pivot = anchor.pivot;
+        rt.sizeDelta = anchor.sizeDelta;
+        rt.localScale = anchor.localScale;
+        float step = anchor.rect.height + 8f;
+        rt.anchoredPosition = anchor.anchoredPosition - new Vector2(0f, step * slot);
+    }
+
+    private static void CopyTextStyle(GameObject root, Text source)
+    {
+        if (source == null) return;
+        foreach (Text t in root.GetComponentsInChildren<Text>(true))
+        {
+            t.font = source.font;
+            t.fontSize = source.fontSize;
+            t.color = source.color;
+        }
     }
 
 
@@ -260,11 +340,8 @@ public partial class WaveformVisualizer : MonoBehaviour
     private void SetAggregation(int index)
     {
         aggregationIndex = index;
-        if (toggleAggregation != null)
-        {
-            Text label = toggleAggregation.GetComponentInChildren<Text>();
-            if (label != null) label.text = strategyNames[aggregationIndex];
-        }
+        if (aggregationDropdown != null && aggregationDropdown.value != index)
+            aggregationDropdown.SetValueWithoutNotify(index);
         UpdateVisibleObjects();
     }
 
@@ -275,16 +352,8 @@ public partial class WaveformVisualizer : MonoBehaviour
         {
             if (strategies == null) return "";
             string agg = gediVizState == 0 ? "-" : strategyNames[aggregationIndex];
-            return $"Aggregation: {agg} | Level: {LevelNames[gediVizState]}" +
-                   (strategies.Length > 1 ? $"  [{aggregationKey}] switch, [{captureKey}] capture" : "");
+            return $"Aggregation: {agg} | Level: {LevelNames[gediVizState]}";
         }
-    }
-
-    void Update()
-    {
-        if (capturing || strategies == null) return;
-        if (Input.GetKeyDown(aggregationKey)) ChangeAggregation();
-        if (Input.GetKeyDown(captureKey)) StartCoroutine(CaptureComparison());
     }
 
     /// <summary>
