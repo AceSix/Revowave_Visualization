@@ -52,7 +52,23 @@ public class DataManager : MonoBehaviour
         this.footprints = BinaryParser.Load(config.footprints_bin);
         this.clusters = BinaryParser.Load(config.clusters_bin);
         this.subclusters = BinaryParser.Load(config.subclusters_bin);
+
+        // Optional grid-mean aggregates (both files are needed to offer the grid strategy)
+        this.gridClusters = null;
+        this.gridSubclusters = null;
+        if (!string.IsNullOrEmpty(config.grid_clusters_bin) && !string.IsNullOrEmpty(config.grid_subclusters_bin))
+        {
+            this.gridClusters = BinaryParser.Load(config.grid_clusters_bin);
+            this.gridSubclusters = BinaryParser.Load(config.grid_subclusters_bin);
+        }
     }
+
+    private List<Footprint> gridClusters;
+    private List<Footprint> gridSubclusters;
+
+    public bool HasGridAggregates() {return this.gridClusters != null && this.gridSubclusters != null;}
+    public List<Footprint> GetGridClusters() {return this.gridClusters;}
+    public List<Footprint> GetGridSubclusters() {return this.gridSubclusters;}
 
 
 

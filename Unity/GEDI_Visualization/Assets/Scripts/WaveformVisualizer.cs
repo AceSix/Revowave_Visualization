@@ -37,6 +37,8 @@ public partial class WaveformVisualizer : MonoBehaviour
     /// </summary>
     private class SpindleLevel
     {
+        public string name;               // e.g. "grid_cluster"; used for object names
+        public int spindleCount;
         public string tag;
         public float spindleScale;        // localScale the spindles used to get
         public float radiusSqMultiplier;  // the level's render radius² relative to footprints
@@ -46,8 +48,23 @@ public partial class WaveformVisualizer : MonoBehaviour
         public readonly List<Rect> tileRects = new List<Rect>(); // XZ extent of each tile
     }
 
-    // Indexed by gediVizState: 0 = footprints, 1 = clusters, 2 = sub-clusters
-    private SpindleLevel[] levels;
+    [Header("Aggregation comparison")]
+    [Tooltip("Optional UI button that switches between aggregation strategies (GMM / Grid)")]
+    public Button toggleAggregation;
+    public KeyCode aggregationKey = KeyCode.G;
+    [Tooltip("Saves the current view once per aggregation strategy, from the same camera")]
+    public KeyCode captureKey = KeyCode.P;
+    [Range(1, 4)] public int captureSuperSize = 2;
+    public bool hideUIDuringCapture = true;
+
+    // strategies[aggregationIndex][gediVizState]: 0 = footprints, 1 = clusters, 2 = sub-clusters
+    private SpindleLevel[][] strategies;
+    private string[] strategyNames;
+    private int aggregationIndex = 0;
+    private List<SpindleLevel> allLevels;
+    private bool capturing = false;
+
+    private static readonly string[] LevelNames = { "footprints", "clusters", "subclusters" };
 
     void Start()
     {
@@ -98,23 +115,45 @@ public partial class WaveformVisualizer : MonoBehaviour
     {
         // Render radius multipliers (on the squared radius) are the ones the
         // per-object culling used before: clusters x100, sub-clusters x10.
-        SpindleLevel footprintLevel  = new SpindleLevel { tag = "footprint",  spindleScale = 1f,  radiusSqMultiplier = 1f };
-        SpindleLevel clusterLevel    = new SpindleLevel { tag = "cluster",    spindleScale = 30f, radiusSqMultiplier = 100f };
-        SpindleLevel subclusterLevel = new SpindleLevel { tag = "subcluster", spindleScale = 10f, radiusSqMultiplier = 10f };
-
-        levels = new SpindleLevel[] { footprintLevel, clusterLevel, subclusterLevel };
+        // Both strategies share the footprint level; only the aggregate levels differ.
+        SpindleLevel footprintLevel  = new SpindleLevel { name = "footprint",       tag = "footprint",  spindleScale = 1f,  radiusSqMultiplier = 1f };
+        SpindleLevel clusterLevel    = new SpindleLevel { name = "gmm_cluster",     tag = "cluster",    spindleScale = 30f, radiusSqMultiplier = 100f };
+        SpindleLevel subclusterLevel = new SpindleLevel { name = "gmm_subcluster",  tag = "subcluster", spindleScale = 10f, radiusSqMultiplier = 10f };
 
         float t0 = Time.realtimeSinceStartup;
         BuildTiles(footprintLevel, footprints);
         BuildTiles(subclusterLevel, subclusters);
         BuildTiles(clusterLevel, clusters);
-        Debug.Log($"Spindle tiles built in {Time.realtimeSinceStartup - t0:F1}s: " +
-                  $"footprints {footprints.Count} -> {footprintLevel.tiles.Count} tiles, " +
-                  $"sub-clusters {subclusters.Count} -> {subclusterLevel.tiles.Count} tiles, " +
-                  $"clusters {clusters.Count} -> {clusterLevel.tiles.Count} tiles");
+
+        List<SpindleLevel[]> strategyList = new List<SpindleLevel[]> { new SpindleLevel[] { footprintLevel, clusterLevel, subclusterLevel } };
+        List<string> nameList = new List<string> { "GMM" };
+        allLevels = new List<SpindleLevel> { footprintLevel, clusterLevel, subclusterLevel };
+
+        if (dataManager != null && dataManager.HasGridAggregates())
+        {
+            SpindleLevel gridClusterLevel    = new SpindleLevel { name = "grid_cluster",    tag = "cluster",    spindleScale = 30f, radiusSqMultiplier = 100f };
+            SpindleLevel gridSubclusterLevel = new SpindleLevel { name = "grid_subcluster", tag = "subcluster", spindleScale = 10f, radiusSqMultiplier = 10f };
+            BuildTiles(gridSubclusterLevel, dataManager.GetGridSubclusters());
+            BuildTiles(gridClusterLevel, dataManager.GetGridClusters());
+            strategyList.Add(new SpindleLevel[] { footprintLevel, gridClusterLevel, gridSubclusterLevel });
+            nameList.Add("Grid");
+            allLevels.Add(gridClusterLevel);
+            allLevels.Add(gridSubclusterLevel);
+        }
+
+        strategies = strategyList.ToArray();
+        strategyNames = nameList.ToArray();
+
+        string summary = "";
+        foreach (SpindleLevel level in allLevels)
+            summary += $"{level.name} {level.spindleCount} -> {level.tiles.Count} tiles; ";
+        Debug.Log($"Spindle tiles built in {Time.realtimeSinceStartup - t0:F1}s: {summary}" +
+                  $"aggregation strategies: {string.Join(", ", strategyNames)}");
 
         if (toggleDataScale != null)
             toggleDataScale.onClick.AddListener(ChangeDataScale);
+        if (toggleAggregation != null)
+            toggleAggregation.onClick.AddListener(ChangeAggregation);
     }
 
 
@@ -126,7 +165,8 @@ public partial class WaveformVisualizer : MonoBehaviour
         level.renderRadius = Params.SCALE * Params.maxRenderDistance * Mathf.Sqrt(level.radiusSqMultiplier);
         float tileSize = Mathf.Max(level.renderRadius * tileSizeFraction, 1e-3f);
 
-        GameObject rootObject = new GameObject("Spindles_" + level.tag);
+        level.spindleCount = points.Count;
+        GameObject rootObject = new GameObject("Spindles_" + level.name);
         rootObject.transform.SetParent(transform, false);
         level.root = rootObject.transform;
 
@@ -166,7 +206,7 @@ public partial class WaveformVisualizer : MonoBehaviour
                                       positions[i] - tileCenter, level.spindleScale);
             }
 
-            GameObject tileObject = new GameObject($"WaveformTile_{level.tag}_{key.x}_{key.y}");
+            GameObject tileObject = new GameObject($"WaveformTile_{level.name}_{key.x}_{key.y}");
             tileObject.tag = level.tag;
             tileObject.transform.SetParent(level.root, false);
             tileObject.transform.position = tileCenter;
@@ -205,6 +245,94 @@ public partial class WaveformVisualizer : MonoBehaviour
         UpdateVisibleObjects();
     }
 
+    /// <summary>Switches to the next aggregation strategy (GMM / Grid), keeping the current level.</summary>
+    public void ChangeAggregation()
+    {
+        if (strategies == null) return;
+        if (strategies.Length < 2)
+        {
+            Debug.LogWarning("Only one aggregation strategy is loaded. Add grid_clusters_bin and grid_subclusters_bin to config.json.");
+            return;
+        }
+        SetAggregation((aggregationIndex + 1) % strategies.Length);
+    }
+
+    private void SetAggregation(int index)
+    {
+        aggregationIndex = index;
+        if (toggleAggregation != null)
+        {
+            Text label = toggleAggregation.GetComponentInChildren<Text>();
+            if (label != null) label.text = strategyNames[aggregationIndex];
+        }
+        UpdateVisibleObjects();
+    }
+
+    /// <summary>Short status line ("Grid · clusters") for the on-screen info window.</summary>
+    public string StatusText
+    {
+        get
+        {
+            if (strategies == null) return "";
+            string agg = gediVizState == 0 ? "-" : strategyNames[aggregationIndex];
+            return $"Aggregation: {agg} | Level: {LevelNames[gediVizState]}" +
+                   (strategies.Length > 1 ? $"  [{aggregationKey}] switch, [{captureKey}] capture" : "");
+        }
+    }
+
+    void Update()
+    {
+        if (capturing || strategies == null) return;
+        if (Input.GetKeyDown(aggregationKey)) ChangeAggregation();
+        if (Input.GetKeyDown(captureKey)) StartCoroutine(CaptureComparison());
+    }
+
+    /// <summary>
+    /// Saves the current view once per aggregation strategy, from the identical
+    /// camera pose, to &lt;data folder&gt;/captures/. Restores the strategy afterwards.
+    /// </summary>
+    private System.Collections.IEnumerator CaptureComparison()
+    {
+        capturing = true;
+        int originalIndex = aggregationIndex;
+
+        string folder = Path.Combine(GetDataFolder(), "captures");
+        Directory.CreateDirectory(folder);
+        string site = new DirectoryInfo(GetDataFolder()).Name;
+        string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+        List<Canvas> hiddenCanvases = new List<Canvas>();
+        if (hideUIDuringCapture)
+        {
+            foreach (Canvas canvas in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            {
+                if (canvas.enabled) { canvas.enabled = false; hiddenCanvases.Add(canvas); }
+            }
+        }
+        FrameRateDisplay.SuppressDraw = hideUIDuringCapture;
+
+        // Footprints look the same under every strategy, so capture them once.
+        int count = gediVizState == 0 ? 1 : strategies.Length;
+        for (int s = 0; s < count; s++)
+        {
+            SetAggregation(s);
+            yield return null;                 // let the tile changes apply
+            yield return new WaitForEndOfFrame();
+
+            Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture(captureSuperSize);
+            string agg = gediVizState == 0 ? "all" : strategyNames[s].ToLowerInvariant();
+            string file = Path.Combine(folder, $"{site}_{LevelNames[gediVizState]}_{agg}_{stamp}.png");
+            File.WriteAllBytes(file, shot.EncodeToPNG());
+            Destroy(shot);
+            Debug.Log("Saved capture: " + file);
+        }
+
+        foreach (Canvas canvas in hiddenCanvases) canvas.enabled = true;
+        FrameRateDisplay.SuppressDraw = false;
+        SetAggregation(originalIndex);
+        capturing = false;
+    }
+
     /// <summary>
     /// The single place that decides which spindle tiles are drawn: tiles of the
     /// active level within its render radius of the camera are on, everything
@@ -212,14 +340,15 @@ public partial class WaveformVisualizer : MonoBehaviour
     /// </summary>
     public void UpdateVisibleObjects()
     {
-        if (levels == null || Camera.main == null) return;
+        if (strategies == null || Camera.main == null) return;
 
         Vector3 cameraPosition = Camera.main.transform.position;
+        SpindleLevel activeLevel = strategies[aggregationIndex][gediVizState];
 
-        for (int l = 0; l < levels.Length; l++)
+        for (int l = 0; l < allLevels.Count; l++)
         {
-            SpindleLevel level = levels[l];
-            bool isActiveLevel = (l == gediVizState);
+            SpindleLevel level = allLevels[l];
+            bool isActiveLevel = (level == activeLevel);
             float radiusSq = level.renderRadius * level.renderRadius;
 
             for (int t = 0; t < level.tiles.Count; t++)

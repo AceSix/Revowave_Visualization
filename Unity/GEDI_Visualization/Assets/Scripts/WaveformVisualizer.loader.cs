@@ -36,6 +36,10 @@ public partial class WaveformVisualizer : MonoBehaviour
         cfg.clusters_bin    = Path.Combine(dataFolder, cfg.clusters_bin);
         cfg.terrain_texture = Path.Combine(dataFolder, cfg.terrain_texture);
         cfg.dem_file        = Path.Combine(dataFolder, cfg.dem_file);
+        if (!string.IsNullOrEmpty(cfg.grid_subclusters_bin))
+            cfg.grid_subclusters_bin = Path.Combine(dataFolder, cfg.grid_subclusters_bin);
+        if (!string.IsNullOrEmpty(cfg.grid_clusters_bin))
+            cfg.grid_clusters_bin = Path.Combine(dataFolder, cfg.grid_clusters_bin);
 
         ValidateRequiredFiles(cfg);
 
@@ -67,6 +71,14 @@ public partial class WaveformVisualizer : MonoBehaviour
         CheckFile(cfg.clusters_bin, "clusters_bin");
         CheckFile(cfg.terrain_texture, "terrain_texture");
         CheckFile(cfg.dem_file, "dem_file");
+        if (!string.IsNullOrEmpty(cfg.grid_subclusters_bin)) CheckFile(cfg.grid_subclusters_bin, "grid_subclusters_bin");
+        if (!string.IsNullOrEmpty(cfg.grid_clusters_bin)) CheckFile(cfg.grid_clusters_bin, "grid_clusters_bin");
+    }
+
+    /// <summary>Folder the scene data was loaded from; captures are saved under it.</summary>
+    public string GetDataFolder()
+    {
+        return dataFolder;
     }
 
     private void CheckFile(string path, string fieldName)

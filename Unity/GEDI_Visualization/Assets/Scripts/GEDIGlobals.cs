@@ -10,6 +10,10 @@ namespace GEDIGlobals
         public string footprints_bin;
         public string subclusters_bin;
         public string clusters_bin;
+        // Optional: grid-mean aggregates (get_grid_aggregates.py). When set, the
+        // app can switch between the GMM and grid aggregation strategies.
+        public string grid_subclusters_bin;
+        public string grid_clusters_bin;
         public string terrain_texture;
         public string dem_file;
         public float SCALE;

@@ -12,6 +12,11 @@ public class FrameRateDisplay : MonoBehaviour
     public KeyCode toggleKey = KeyCode.F1;
     public bool visible = true;
 
+    /// <summary>Set while screenshots are taken so the window stays out of them.</summary>
+    public static bool SuppressDraw = false;
+
+    private WaveformVisualizer visualizer;
+
     private int frames;
     private float elapsed;
     private float worstFrame;
@@ -54,7 +59,10 @@ public class FrameRateDisplay : MonoBehaviour
 
     void OnGUI()
     {
-        if (!visible) return;
+        if (!visible || SuppressDraw) return;
+        if (visualizer == null) visualizer = FindAnyObjectByType<WaveformVisualizer>();
+        windowRect.height = (visualizer != null && visualizer.StatusText != "") ? 100 : 80;
+        windowRect.width = (visualizer != null && visualizer.StatusText != "") ? 430 : 270;
         windowRect = GUI.Window(GetInstanceID(), windowRect, DrawWindow, "Info");
     }
 
@@ -70,6 +78,9 @@ public class FrameRateDisplay : MonoBehaviour
 
         style.normal.textColor = Color.white;
         GUILayout.Label($"Frame: {avgMs:F1} ms (worst {worstMs:F1} ms)", style);
+
+        if (visualizer != null && visualizer.StatusText != "")
+            GUILayout.Label(visualizer.StatusText, style);
 
         GUI.DragWindow();
     }

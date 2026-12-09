@@ -15,6 +15,7 @@ from data_generator.utils import get_yaml_val
 from get_imagery import gen_imagery_textures
 from pkl2bin import gen_VIS_footprints
 from get_spatial_clusters import train_SGMM
+from get_grid_aggregates import gen_grid_aggregates
 
 
 
@@ -31,4 +32,5 @@ os.makedirs(OUTPUT_PATH, exist_ok=True)
 
 # train_SGMM(CONFIG_FILE_PATH)
 gen_VIS_footprints(CONFIG_FILE_PATH)
+gen_grid_aggregates(CONFIG_FILE_PATH)
 gen_imagery_textures(CONFIG_FILE_PATH)
