@@ -17,13 +17,37 @@ public partial class WaveformVisualizer : MonoBehaviour
 
     [Header("Controller")]
     public Button toggleDataScale;
-    private int gediVizState = 0; // 0 = footprints, 1 = subclusters, 2 = clusters
+    private int gediVizState = 0; // 0 = footprints, 1 = clusters, 2 = sub-clusters
     private const int VIZ_NUM_STATES = 3; // Total number of states
-    
+
     [Header("Filtering Options")]
     public float waveformHeightThreshold = 5f; // Minimum height in meters for waveforms
     public float waveformEnergyThreshold = 5f; // Only render parts of the waveform above this energy
+
+    [Header("Tiling")]
+    [Tooltip("Spindles are merged into one mesh per square tile. Tile edge = this fraction of the level's render radius.")]
+    [Range(0.1f, 2f)]
+    public float tileSizeFraction = 0.5f;
+
     private AppConfig appConfig;
+
+    /// <summary>
+    /// One aggregation level (footprints, clusters or sub-clusters), drawn as a set
+    /// of tile meshes. Each tile is one GameObject and one draw call.
+    /// </summary>
+    private class SpindleLevel
+    {
+        public string tag;
+        public float spindleScale;        // localScale the spindles used to get
+        public float radiusSqMultiplier;  // the level's render radius² relative to footprints
+        public float renderRadius;        // in Unity units, set when tiles are built
+        public Transform root;
+        public readonly List<Renderer> tiles = new List<Renderer>();
+        public readonly List<Rect> tileRects = new List<Rect>(); // XZ extent of each tile
+    }
+
+    // Indexed by gediVizState: 0 = footprints, 1 = clusters, 2 = sub-clusters
+    private SpindleLevel[] levels;
 
     void Start()
     {
@@ -72,49 +96,91 @@ public partial class WaveformVisualizer : MonoBehaviour
 
     public void VisualizeData(List<Footprint> footprints, List<Footprint> subclusters, List<Footprint> clusters)
     {
+        // Render radius multipliers (on the squared radius) are the ones the
+        // per-object culling used before: clusters x100, sub-clusters x10.
+        SpindleLevel footprintLevel  = new SpindleLevel { tag = "footprint",  spindleScale = 1f,  radiusSqMultiplier = 1f };
+        SpindleLevel clusterLevel    = new SpindleLevel { tag = "cluster",    spindleScale = 30f, radiusSqMultiplier = 100f };
+        SpindleLevel subclusterLevel = new SpindleLevel { tag = "subcluster", spindleScale = 10f, radiusSqMultiplier = 10f };
 
-        foreach (var point in footprints)
-        {
-            Vector3 position = Params.LatLong2Unity(point.latitude, point.longitude, point.elevation);
-            CreateCylinder(position, point, "footprint");
-        }
+        levels = new SpindleLevel[] { footprintLevel, clusterLevel, subclusterLevel };
 
-        foreach (var point in subclusters)
-        {
-            Vector3 position = Params.LatLong2Unity(point.latitude, point.longitude, point.elevation);
-            CreateCylinder(position, point, "subcluster", 10);
-        }
+        float t0 = Time.realtimeSinceStartup;
+        BuildTiles(footprintLevel, footprints);
+        BuildTiles(subclusterLevel, subclusters);
+        BuildTiles(clusterLevel, clusters);
+        Debug.Log($"Spindle tiles built in {Time.realtimeSinceStartup - t0:F1}s: " +
+                  $"footprints {footprints.Count} -> {footprintLevel.tiles.Count} tiles, " +
+                  $"sub-clusters {subclusters.Count} -> {subclusterLevel.tiles.Count} tiles, " +
+                  $"clusters {clusters.Count} -> {clusterLevel.tiles.Count} tiles");
 
-        foreach (var point in clusters)
-        {
-            Vector3 position = Params.LatLong2Unity(point.latitude, point.longitude, point.elevation);
-            CreateCylinder(position, point, "cluster", 30);
-        }
-
-        toggleDataScale.onClick.AddListener(ChangeDataScale);
+        if (toggleDataScale != null)
+            toggleDataScale.onClick.AddListener(ChangeDataScale);
     }
 
 
-    private void CreateCylinder(Vector3 position, Footprint dataPoint, string tagname, float local_scale=1f)
+    /// <summary>
+    /// Groups the spindles of one level into square XZ tiles and builds one mesh per tile.
+    /// </summary>
+    private void BuildTiles(SpindleLevel level, List<Footprint> points)
     {
-        GameObject waveformObject = new GameObject("WaveformCylinder");
-        waveformObject.transform.position = position;
-        waveformObject.tag = tagname;
+        level.renderRadius = Params.SCALE * Params.maxRenderDistance * Mathf.Sqrt(level.radiusSqMultiplier);
+        float tileSize = Mathf.Max(level.renderRadius * tileSizeFraction, 1e-3f);
 
-        MeshFilter meshFilter = waveformObject.AddComponent<MeshFilter>();
-        MeshRenderer meshRenderer = waveformObject.AddComponent<MeshRenderer>();
-        meshRenderer.material = waveformMaterial;
+        GameObject rootObject = new GameObject("Spindles_" + level.tag);
+        rootObject.transform.SetParent(transform, false);
+        level.root = rootObject.transform;
 
-        // calc direction from ground to ISS
-        Vector3 slantDirection = WaveformTools.CalculateISSDirection(dataPoint);
-        
-        // cylinder mesh with slant
-        Mesh mesh = WaveformTools.GenerateCylinderMesh(dataPoint.rawWaveformValues, dataPoint.rawWaveformPositions, slantDirection, appConfig);
-        meshFilter.mesh = mesh;
-        waveformObject.GetComponent<Renderer>().enabled = false;
+        // Bucket spindles by tile
+        Dictionary<Vector2Int, List<int>> buckets = new Dictionary<Vector2Int, List<int>>();
+        Vector3[] positions = new Vector3[points.Count];
+        for (int i = 0; i < points.Count; i++)
+        {
+            Footprint point = points[i];
+            Vector3 position = Params.LatLong2Unity(point.latitude, point.longitude, point.elevation);
+            positions[i] = position;
 
-        // float bottomOffset = 0.1172f * 76.8f * Params.SCALE; // CHECK
-        waveformObject.transform.localScale = new Vector3(local_scale, local_scale, local_scale);
+            Vector2Int key = new Vector2Int(Mathf.FloorToInt(position.x / tileSize),
+                                            Mathf.FloorToInt(position.z / tileSize));
+            if (!buckets.TryGetValue(key, out List<int> members))
+            {
+                members = new List<int>();
+                buckets[key] = members;
+            }
+            members.Add(i);
+        }
+
+        WaveformTools.SpindleMeshBuffer buffer = new WaveformTools.SpindleMeshBuffer();
+        foreach (KeyValuePair<Vector2Int, List<int>> bucket in buckets)
+        {
+            Vector2Int key = bucket.Key;
+            Vector3 tileCenter = new Vector3((key.x + 0.5f) * tileSize, 0f, (key.y + 0.5f) * tileSize);
+
+            buffer.Clear();
+            foreach (int i in bucket.Value)
+            {
+                Footprint dataPoint = points[i];
+                // calc direction from ground to ISS
+                Vector3 slantDirection = WaveformTools.CalculateISSDirection(dataPoint);
+                buffer.AppendCylinder(dataPoint.rawWaveformValues, dataPoint.rawWaveformPositions,
+                                      slantDirection, appConfig,
+                                      positions[i] - tileCenter, level.spindleScale);
+            }
+
+            GameObject tileObject = new GameObject($"WaveformTile_{level.tag}_{key.x}_{key.y}");
+            tileObject.tag = level.tag;
+            tileObject.transform.SetParent(level.root, false);
+            tileObject.transform.position = tileCenter;
+
+            MeshFilter meshFilter = tileObject.AddComponent<MeshFilter>();
+            meshFilter.sharedMesh = buffer.ToMesh(tileObject.name);
+
+            MeshRenderer meshRenderer = tileObject.AddComponent<MeshRenderer>();
+            meshRenderer.sharedMaterial = waveformMaterial;
+            meshRenderer.enabled = false;
+
+            level.tiles.Add(meshRenderer);
+            level.tileRects.Add(new Rect(key.x * tileSize, key.y * tileSize, tileSize, tileSize));
+        }
     }
 
 
@@ -128,83 +194,52 @@ public partial class WaveformVisualizer : MonoBehaviour
         // Cycle through states: 0 -> 1 -> 2 -> 0
         gediVizState = (gediVizState + 1) % VIZ_NUM_STATES;
         Text buttonText = toggleDataScale.GetComponentInChildren<Text>();
-        
+
         switch (gediVizState)
         {
-            case 0: // State 0: Footprints
-                buttonText.text = "Footprints";
-                GameObject[] subclusters = GameObject.FindGameObjectsWithTag("subcluster");
-                foreach (GameObject obj in subclusters) obj.GetComponent<Renderer>().enabled = false;
-                UpdateVisibleObjects();
-                break;
-
-            case 1: // State 1: Sub-Clusters
-                buttonText.text = "Clusters";
-                GameObject[] footprints = GameObject.FindGameObjectsWithTag("footprint");
-                foreach (GameObject obj in footprints) obj.GetComponent<Renderer>().enabled = false;
-                UpdateVisibleObjects();
-                break;
-
-            case 2: // State 2: Clusters
-                buttonText.text = "Sub-Clusters";
-                GameObject[] clusters = GameObject.FindGameObjectsWithTag("cluster");
-                foreach (GameObject obj in clusters) obj.GetComponent<Renderer>().enabled = false;
-                UpdateVisibleObjects();
-                break;
+            case 0: buttonText.text = "Footprints"; break;
+            case 1: buttonText.text = "Clusters"; break;
+            case 2: buttonText.text = "Sub-Clusters"; break;
         }
 
+        UpdateVisibleObjects();
     }
 
+    /// <summary>
+    /// The single place that decides which spindle tiles are drawn: tiles of the
+    /// active level within its render radius of the camera are on, everything
+    /// else is off. Unity's frustum culling then handles the on-screen test per tile.
+    /// </summary>
     public void UpdateVisibleObjects()
     {
-        Vector3 mainCameraPosition = Camera.main.transform.position;
+        if (levels == null || Camera.main == null) return;
 
-        GameObject[] footprints = GameObject.FindGameObjectsWithTag("footprint");
-        GameObject[] subclusters = GameObject.FindGameObjectsWithTag("subcluster");
-        GameObject[] clusters = GameObject.FindGameObjectsWithTag("cluster");
+        Vector3 cameraPosition = Camera.main.transform.position;
 
-        Vector2 cameraPos = new Vector2(mainCameraPosition.x, mainCameraPosition.z);
-        float maxRenderDistanceSq = Params.SCALE * Params.maxRenderDistance * Params.maxRenderDistance;
-
-        if (gediVizState==0)
+        for (int l = 0; l < levels.Length; l++)
         {
-            foreach (GameObject obj in footprints)
+            SpindleLevel level = levels[l];
+            bool isActiveLevel = (l == gediVizState);
+            float radiusSq = level.renderRadius * level.renderRadius;
+
+            for (int t = 0; t < level.tiles.Count; t++)
             {
-                Vector3 p = obj.transform.position;
-                float dx = cameraPos.x - p.x;
-                float dz = cameraPos.y - p.z;
-                bool inView = (dx * dx + dz * dz) < maxRenderDistanceSq;
-                if (obj.GetComponent<Renderer>().enabled != inView)
-                    obj.GetComponent<Renderer>().enabled = inView;
-            }    
-        }
-        
-        if (gediVizState==1)
-        {
-            foreach (GameObject obj in clusters)
-            {
-                Vector3 p = obj.transform.position;
-                float dx = cameraPos.x - p.x;
-                float dz = cameraPos.y - p.z;
-                bool inView = (dx * dx + dz * dz) < maxRenderDistanceSq*100;
-                if (obj.GetComponent<Renderer>().enabled != inView)
-                    obj.GetComponent<Renderer>().enabled = inView;
+                bool inView = false;
+                if (isActiveLevel)
+                {
+                    // distance from the camera to the nearest point of the tile, in XZ
+                    Rect rect = level.tileRects[t];
+                    // (two-argument Max avoids the params-array allocation of the 3-arg overload)
+                    float dx = Mathf.Max(Mathf.Max(rect.xMin - cameraPosition.x, cameraPosition.x - rect.xMax), 0f);
+                    float dz = Mathf.Max(Mathf.Max(rect.yMin - cameraPosition.z, cameraPosition.z - rect.yMax), 0f);
+                    inView = (dx * dx + dz * dz) < radiusSq;
+                }
+
+                Renderer tile = level.tiles[t];
+                if (tile.enabled != inView)
+                    tile.enabled = inView;
             }
         }
-
-        if (gediVizState==2)
-        {
-            foreach (GameObject obj in subclusters)
-            {
-                Vector3 p = obj.transform.position;
-                float dx = cameraPos.x - p.x;
-                float dz = cameraPos.y - p.z;
-                bool inView = (dx * dx + dz * dz) < maxRenderDistanceSq*10;
-                if (obj.GetComponent<Renderer>().enabled != inView)
-                    obj.GetComponent<Renderer>().enabled = inView;
-            }
-        }
-    
     }
 
 

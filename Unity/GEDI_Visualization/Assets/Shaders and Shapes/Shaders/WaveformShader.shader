@@ -77,6 +77,7 @@ Shader "Custom/WaveformShaderWithText"
                 float3 normal : NORMAL;
                 float2 uv : TEXCOORD0;
                 float2 uv2 : TEXCOORD1; // heights
+                float2 uv3 : TEXCOORD2; // spindle-local XZ (spindles are merged into tile meshes)
             };
 
             struct v2f
@@ -97,9 +98,11 @@ Shader "Custom/WaveformShaderWithText"
                 o.worldPos = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.normal = normalize(mul((float3x3)unity_ObjectToWorld, v.normal));
                 o.uv = v.uv;
-                o.localPosXZ = v.vertex.xz;
+                // Several spindles share one tile mesh, so the per-spindle local
+                // position comes from uv3 instead of the object-space vertex.
+                o.localPosXZ = v.uv3;
                 o.uv2 = v.uv2; // heights
-                o.objectPos = v.vertex; // Store object space position
+                o.objectPos = float4(v.uv3.x, v.vertex.y, v.uv3.y, 1.0); // spindle-local position
                 return o;
             }
 
