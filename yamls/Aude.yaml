@@ -1,0 +1,41 @@
+# config for Ardeche BDForet Labeled data
+
+debug_mode: False
+
+input:
+  footprint_file: '../../GEDI_experiments/data/other/species/BDForet/registered_D011.pkl'
+  footprint_format: 'BDForet_registered'
+
+
+imagery:
+  Landsat:
+    dir: "../../GEDI_experiments/data/Landsat_sample/Aude_2022"
+    scale: 1200
+    files:
+      - HLS.S30.T31TDH.2022202T103629
+      - HLS.S30.T31TCH.2022215T104629
+      - HLS.S30.T31TEH.2022217T103631
+      - HLS.S30.T31TEJ.2022222T103629
+      - HLS.S30.T31TDJ.2022222T103629
+      - HLS.S30.T31TCJ.2022222T103629
+  TandemX:  
+    dir: "../../GEDI_experiments/data/TandemX"
+    files:
+      - - TDM1_DEM__30_N43E001
+        - TDM1_DEM__30_N43E002
+        - TDM1_DEM__30_N43E003
+      - - TDM1_DEM__30_N42E001
+        - TDM1_DEM__30_N42E002
+        - TDM1_DEM__30_N42E003
+  Formation:
+    dir: "../../GEDI_experiments/data/other/BDForet/BDFORET_2-0__SHP_LAMB93_D011_2018-11-20/BDForet/1_DONNEES_LIVRAISON/BDF_2-0_SHP_LAMB93_D011/FORMATION_VEGETALE.shp"
+
+processing:
+  adaptive_threshold: 0.004
+  geo_bounds: [1.8, 2.6, 42.6, 43.4] # [W, E, S, N]
+  clip_meters_above_rh98: 5
+  apply_square_root: False  # apply sqrt before normalization
+
+output:
+  path: '../data/Aude'
+  base_filename: 'Aude'

@@ -1,0 +1,36 @@
+# config for Ardeche BDForet Labeled data
+
+debug_mode: False
+
+input:
+  footprint_file: '../../GEDI_experiments/data/other/species/BDForet/registered_D007.pkl'
+  footprint_format: 'BDForet_registered'
+
+
+imagery:
+  Landsat:
+    dir: "../../GEDI_experiments/data/Landsat_sample/Ardeche_2022"
+    scale: 1200
+    files:
+      - HLS.L30.T31TFK.2025227T102944
+      - HLS.L30.T31TFL.2025227T102920
+      - HLS.L30.T31TEL.2025227T102920
+      - HLS.L30.T31TEK.2025227T102944
+  TandemX:  
+    dir: "../../GEDI_experiments/data/TandemX"
+    files:
+      - - TDM1_DEM__30_N45E003
+        - TDM1_DEM__30_N45E004
+      - - TDM1_DEM__30_N44E003
+        - TDM1_DEM__30_N44E004
+
+
+processing:
+  adaptive_threshold: 0
+  geo_bounds: [4.0, 4.8, 44.3, 45.0]  # [W, E, S, N]
+  clip_meters_above_rh98: 5
+  apply_square_root: False  # apply sqrt before normalization
+
+output:
+  path: '../data/Ardeche'
+  base_filename: 'Ardeche'

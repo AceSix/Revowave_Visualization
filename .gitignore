@@ -1,6 +1,6 @@
-# ignore all
-*
-!*/
+*.pyc
+csvs/*
+.ipynb_checkpoints
 
 # don't ignore these
 !Data/**

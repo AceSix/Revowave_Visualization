@@ -1,0 +1,41 @@
+
+debug_mode: False
+
+input:
+  footprint_file: '../../GEDI_experiments/data/Segments/Userstudy_Jim.pkl'
+  footprint_format: 'pkl_region'
+
+imagery:
+  Landsat:
+    dir: "../../GEDI_experiments/data/Landsat_sample/Userstudy_Jim"
+    scale: 1200
+    files:
+      - HLS.L30.T04QHH.2021293T204842
+      - HLS.L30.T05QKB.2022041T204220
+      - HLS.L30.T04QHG.2021037T204823
+      - HLS.L30.T05QKC.2025241T204213
+  TandemX:  
+    dir: "../../GEDI_experiments/data/TandemX"
+    files:
+      - - nan
+        - TDM1_DEM__30_N20W156
+        - TDM1_DEM__30_N20W157
+      - - TDM1_DEM__30_N19W155
+        - TDM1_DEM__30_N19W156
+        - TDM1_DEM__30_N19W157
+      - - nan
+        - TDM1_DEM__30_N18W156
+        - nan
+
+
+
+
+processing:
+  adaptive_threshold: 0
+  geo_bounds: [-156.07, -154.80, 18.91, 20.27]  # [W, E, S, N]
+  clip_meters_above_rh98: 5
+  apply_square_root: False  # apply sqrt before normalization
+
+output:
+  path: '../data/Userstudy_Jim'
+  base_filename: 'Userstudy_Jim'

@@ -1,0 +1,28 @@
+
+debug_mode: False
+
+input:
+  footprint_file: '../../GEDI_experiments/data/Segments/Userstudy_Parker.pkl'
+  footprint_format: 'pkl_region'
+
+imagery:
+  Landsat:
+    dir: "../../GEDI_experiments/data/Landsat_sample/Userstudy_Parker"
+    scale: 1200
+    files:
+      - HLS.L30.T17MRN.2022166T152120
+      - HLS.L30.T17MRP.2022166T152120
+  TandemX:  
+    dir: "../../GEDI_experiments/data/TandemX"
+    files:
+      - - TDM1_DEM__30_S07W079
+        - TDM1_DEM__30_S07W078
+processing:
+  adaptive_threshold: 0
+  geo_bounds: [-78.1, -77.9, -6.45, -6.3]  # [W, E, S, N]
+  clip_meters_above_rh98: 5
+  apply_square_root: False  # apply sqrt before normalization
+
+output:
+  path: '../data/Userstudy_Parker'
+  base_filename: 'Userstudy_Parker'
