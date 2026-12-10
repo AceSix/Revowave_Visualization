@@ -61,6 +61,8 @@ public partial class WaveformVisualizer : MonoBehaviour
     [Tooltip("Button that saves the current view with texture on and off. Left empty, one is created.")]
     public Button captureTextureButton;
     private bool textureOn = true;
+    private GameObject developerPanel;
+    private Text developerMenuLabel;
     [Range(1, 4)] public int captureSuperSize = 2;
     public bool hideUIDuringCapture = true;
 
@@ -171,18 +173,22 @@ public partial class WaveformVisualizer : MonoBehaviour
     }
 
     /// <summary>
-    /// Sets up the aggregation dropdown and the capture button. Controls assigned in
-    /// the Inspector are used as they are; missing ones are created at runtime under
-    /// the scale button, copying its size and look, so the scene file needs no edits.
+    /// Builds the developer menu: a "Developer" button in the top-right corner that
+    /// shows or hides a panel with the aggregation and texture dropdowns and the two
+    /// capture buttons. Controls assigned in the Inspector are used where they are;
+    /// missing ones are created inside the panel, copying the scale button's look,
+    /// so the scene file needs no edits. The panel starts hidden.
     /// </summary>
     private void CreateComparisonControls()
     {
         RectTransform anchor = toggleDataScale != null ? toggleDataScale.GetComponent<RectTransform>() : null;
         Canvas canvas = toggleDataScale != null ? toggleDataScale.GetComponentInParent<Canvas>() : null;
+        if (canvas == null)
+            canvas = FindFirstObjectByType<Canvas>();
         if (canvas == null && (aggregationDropdown == null || captureButton == null ||
                                textureDropdown == null || captureTextureButton == null))
         {
-            Debug.LogWarning("No canvas found for the aggregation controls; assign them in the Inspector.");
+            Debug.LogWarning("No canvas found for the developer menu; assign its controls in the Inspector.");
             return;
         }
 
@@ -195,44 +201,59 @@ public partial class WaveformVisualizer : MonoBehaviour
             resources.inputField = anchorImage.sprite;
         }
         Text anchorText = toggleDataScale != null ? toggleDataScale.GetComponentInChildren<Text>() : null;
+        Vector2 controlSize = anchor != null ? anchor.rect.size : new Vector2(210f, 30f);
 
-        int slot = 1;
-        if (aggregationDropdown == null && strategies.Length > 1)
+        // Menu root, top-right corner of the canvas (the existing controls are bottom-right).
+        Transform panel = null;
+        if (canvas != null)
         {
-            GameObject go = DefaultControls.CreateDropdown(resources);
-            go.name = "AggregationDropdown";
-            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
-            aggregationDropdown = go.GetComponent<Dropdown>();
-            CopyTextStyle(go, anchorText);
+            GameObject menu = new GameObject("DeveloperMenu", typeof(RectTransform));
+            RectTransform menuRt = menu.GetComponent<RectTransform>();
+            menuRt.SetParent(canvas.transform, false);
+            menuRt.anchorMin = menuRt.anchorMax = menuRt.pivot = new Vector2(1f, 1f);
+            menuRt.anchoredPosition = new Vector2(-15f, -15f);
+            menuRt.sizeDelta = controlSize;
+
+            GameObject toggle = DefaultControls.CreateButton(resources);
+            toggle.name = "DeveloperMenuButton";
+            RectTransform toggleRt = toggle.GetComponent<RectTransform>();
+            toggleRt.SetParent(menuRt, false);
+            toggleRt.anchorMin = toggleRt.anchorMax = toggleRt.pivot = new Vector2(1f, 1f);
+            toggleRt.anchoredPosition = Vector2.zero;
+            toggleRt.sizeDelta = controlSize;
+            CopyTextStyle(toggle, anchorText);
+            developerMenuLabel = toggle.GetComponentInChildren<Text>();
+
+            GameObject panelGo = new GameObject("DeveloperPanel", typeof(RectTransform), typeof(Image),
+                                                typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            RectTransform panelRt = panelGo.GetComponent<RectTransform>();
+            panelRt.SetParent(menuRt, false);
+            panelRt.anchorMin = panelRt.anchorMax = panelRt.pivot = new Vector2(1f, 1f);
+            panelRt.anchoredPosition = new Vector2(0f, -(controlSize.y + 6f));
+            panelGo.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.45f);
+            VerticalLayoutGroup layout = panelGo.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(6, 6, 6, 6);
+            layout.spacing = 6f;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = false;
+            ContentSizeFitter fitter = panelGo.GetComponent<ContentSizeFitter>();
+            fitter.horizontalFit = fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            developerPanel = panelGo;
+            panel = panelRt;
+
+            toggle.GetComponent<Button>().onClick.AddListener(() => SetDeveloperMenu(!developerPanel.activeSelf));
         }
-        if (captureButton == null && strategies.Length > 1)
-        {
-            GameObject go = DefaultControls.CreateButton(resources);
-            go.name = "CaptureComparisonButton";
-            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
-            captureButton = go.GetComponent<Button>();
-            CopyTextStyle(go, anchorText);
-            Text label = go.GetComponentInChildren<Text>();
-            if (label != null) label.text = "Capture comparison";
-        }
-        if (textureDropdown == null)
-        {
-            GameObject go = DefaultControls.CreateDropdown(resources);
-            go.name = "TextureDropdown";
-            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
-            textureDropdown = go.GetComponent<Dropdown>();
-            CopyTextStyle(go, anchorText);
-        }
-        if (captureTextureButton == null)
-        {
-            GameObject go = DefaultControls.CreateButton(resources);
-            go.name = "CaptureTextureButton";
-            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
-            captureTextureButton = go.GetComponent<Button>();
-            CopyTextStyle(go, anchorText);
-            Text label = go.GetComponentInChildren<Text>();
-            if (label != null) label.text = "Capture texture on/off";
-        }
+
+        if (aggregationDropdown == null && strategies.Length > 1 && panel != null)
+            aggregationDropdown = AddMenuControl(DefaultControls.CreateDropdown(resources), "AggregationDropdown", null, panel, controlSize, anchorText).GetComponent<Dropdown>();
+        if (captureButton == null && strategies.Length > 1 && panel != null)
+            captureButton = AddMenuControl(DefaultControls.CreateButton(resources), "CaptureComparisonButton", "Capture aggregations", panel, controlSize, anchorText).GetComponent<Button>();
+        if (textureDropdown == null && panel != null)
+            textureDropdown = AddMenuControl(DefaultControls.CreateDropdown(resources), "TextureDropdown", null, panel, controlSize, anchorText).GetComponent<Dropdown>();
+        if (captureTextureButton == null && panel != null)
+            captureTextureButton = AddMenuControl(DefaultControls.CreateButton(resources), "CaptureTextureButton", "Capture texture on/off", panel, controlSize, anchorText).GetComponent<Button>();
+
+        SetDeveloperMenu(false);
 
         if (textureDropdown != null)
         {
@@ -259,17 +280,27 @@ public partial class WaveformVisualizer : MonoBehaviour
         }
     }
 
-    private static void PlaceBelow(RectTransform rt, RectTransform anchor, Transform parent, int slot)
+    private static GameObject AddMenuControl(GameObject go, string name, string label, Transform panel, Vector2 size, Text style)
     {
-        rt.SetParent(anchor != null ? anchor.parent : parent, false);
-        if (anchor == null) return;
-        rt.anchorMin = anchor.anchorMin;
-        rt.anchorMax = anchor.anchorMax;
-        rt.pivot = anchor.pivot;
-        rt.sizeDelta = anchor.sizeDelta;
-        rt.localScale = anchor.localScale;
-        float step = anchor.rect.height + 8f;
-        rt.anchoredPosition = anchor.anchoredPosition - new Vector2(0f, step * slot);
+        go.name = name;
+        go.GetComponent<RectTransform>().SetParent(panel, false);
+        LayoutElement le = go.AddComponent<LayoutElement>();
+        le.preferredWidth = size.x;
+        le.preferredHeight = size.y;
+        CopyTextStyle(go, style);
+        if (label != null)
+        {
+            Text text = go.GetComponentInChildren<Text>();
+            if (text != null) text.text = label;
+        }
+        return go;
+    }
+
+    /// <summary>Shows or hides the developer panel.</summary>
+    public void SetDeveloperMenu(bool open)
+    {
+        if (developerPanel != null) developerPanel.SetActive(open);
+        if (developerMenuLabel != null) developerMenuLabel.text = open ? "Developer -" : "Developer +";
     }
 
     private static void CopyTextStyle(GameObject root, Text source)
