@@ -28,6 +28,9 @@ public partial class WaveformVisualizer : MonoBehaviour
     [Tooltip("Spindles are merged into one mesh per square tile. Tile edge = this fraction of the level's render radius.")]
     [Range(0.1f, 2f)]
     public float tileSizeFraction = 0.5f;
+    [Tooltip("Off = baseline for FPS comparison: one mesh, GameObject and draw call per spindle, " +
+             "culled by its own distance to the camera. Read once at startup.")]
+    public bool useTiles = true;
 
     private AppConfig appConfig;
 
@@ -146,7 +149,7 @@ public partial class WaveformVisualizer : MonoBehaviour
         string summary = "";
         foreach (SpindleLevel level in allLevels)
             summary += $"{level.name} {level.spindleCount} -> {level.tiles.Count} tiles; ";
-        Debug.Log($"Spindle tiles built in {Time.realtimeSinceStartup - t0:F1}s: {summary}" +
+        Debug.Log($"Spindle {(useTiles ? "tiles" : "objects (tiling OFF)")} built in {Time.realtimeSinceStartup - t0:F1}s: {summary}" +
                   $"aggregation strategies: {string.Join(", ", strategyNames)}");
 
         if (toggleDataScale != null)
@@ -259,8 +262,10 @@ public partial class WaveformVisualizer : MonoBehaviour
             Vector3 position = Params.LatLong2Unity(point.latitude, point.longitude, point.elevation);
             positions[i] = position;
 
-            Vector2Int key = new Vector2Int(Mathf.FloorToInt(position.x / tileSize),
-                                            Mathf.FloorToInt(position.z / tileSize));
+            // Without tiling every spindle gets its own bucket (baseline for FPS comparison).
+            Vector2Int key = useTiles
+                ? new Vector2Int(Mathf.FloorToInt(position.x / tileSize), Mathf.FloorToInt(position.z / tileSize))
+                : new Vector2Int(i, 0);
             if (!buckets.TryGetValue(key, out List<int> members))
             {
                 members = new List<int>();
@@ -273,7 +278,20 @@ public partial class WaveformVisualizer : MonoBehaviour
         foreach (KeyValuePair<Vector2Int, List<int>> bucket in buckets)
         {
             Vector2Int key = bucket.Key;
-            Vector3 tileCenter = new Vector3((key.x + 0.5f) * tileSize, 0f, (key.y + 0.5f) * tileSize);
+            Vector3 tileCenter;
+            Rect tileRect;
+            if (useTiles)
+            {
+                tileCenter = new Vector3((key.x + 0.5f) * tileSize, 0f, (key.y + 0.5f) * tileSize);
+                tileRect = new Rect(key.x * tileSize, key.y * tileSize, tileSize, tileSize);
+            }
+            else
+            {
+                // single spindle: object sits at the spindle, culled by its point distance
+                Vector3 p = positions[bucket.Value[0]];
+                tileCenter = new Vector3(p.x, 0f, p.z);
+                tileRect = new Rect(p.x, p.z, 0f, 0f);
+            }
 
             buffer.Clear();
             foreach (int i in bucket.Value)
@@ -299,7 +317,7 @@ public partial class WaveformVisualizer : MonoBehaviour
             meshRenderer.enabled = false;
 
             level.tiles.Add(meshRenderer);
-            level.tileRects.Add(new Rect(key.x * tileSize, key.y * tileSize, tileSize, tileSize));
+            level.tileRects.Add(tileRect);
         }
     }
 
