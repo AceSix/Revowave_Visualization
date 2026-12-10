@@ -12,6 +12,10 @@ Shader "Custom/WaveformShaderWithText"
         _NoiseScale2 ("Noise Scale 2", Range(0.05, 2)) = 0.2
         _NoiseOffset2 ("Noise Offset 2", Vector) = (0,0,0,0)
 
+        // Texture switch for design comparisons (1 = on, 0 = off)
+        [Toggle] _UseNoise ("Use Noise Texture", Float) = 1
+        _NoiseOffBrightness ("Brightness Added When Texture Off", Range(0, 1)) = 0
+
         _StripeFrequency ("Stripe Frequency", Range(0.0, 300)) = 100.0
         _StripeMin("Stripe Min Brightness", Range(0.0, 1)) = 0.65
         _StripeMax("Stripe Max Brightness", Range(0.0, 1)) = 0.85
@@ -54,6 +58,8 @@ Shader "Custom/WaveformShaderWithText"
             float _NoiseScale2;
             float4 _NoiseOffset2;
 
+            float _UseNoise;
+            float _NoiseOffBrightness;
             float _StripeFrequency;
             float _StripeMin;
             float _StripeMax;
@@ -166,7 +172,6 @@ Shader "Custom/WaveformShaderWithText"
                 // Calculate stripe based on absolute height
                 float stripePhase = floor(currentHeight * _StripeFrequency);
                 float stripe = fmod(stripePhase, 2.0) < 1.0 ? _StripeMax : _StripeMin;
-
                 // More deterministic noise sampling by using fixed offsets
                 float2 p = i.localPosXZ;
                 float u = atan2(p.y, p.x) / (2 * UNITY_PI) + 0.5; // [0,1]
@@ -180,7 +185,8 @@ Shader "Custom/WaveformShaderWithText"
                 float noise2 = noiseValue2 * _NoiseIntensity2;
 
                 // Combine noises
-                float combinedNoise = noise1 + noise2;
+                // Texture off: no noise, optionally a flat brightness so tones can be matched
+                float combinedNoise = lerp(_NoiseOffBrightness, noise1 + noise2, _UseNoise);
                 float3 N = normalize(i.normal);
                 float3 L = normalize(_WorldSpaceLightPos0.xyz);
                 float3 V = normalize(_WorldSpaceCameraPos.xyz - i.worldPos);

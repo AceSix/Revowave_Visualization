@@ -56,6 +56,11 @@ public partial class WaveformVisualizer : MonoBehaviour
     public Dropdown aggregationDropdown;
     [Tooltip("Button that saves the current view once per aggregation strategy, from the same camera. Left empty, one is created.")]
     public Button captureButton;
+    [Tooltip("Dropdown that turns the spindle texture on or off. Left empty, one is created.")]
+    public Dropdown textureDropdown;
+    [Tooltip("Button that saves the current view with texture on and off. Left empty, one is created.")]
+    public Button captureTextureButton;
+    private bool textureOn = true;
     [Range(1, 4)] public int captureSuperSize = 2;
     public bool hideUIDuringCapture = true;
 
@@ -115,6 +120,14 @@ public partial class WaveformVisualizer : MonoBehaviour
 
     public void VisualizeData(List<Footprint> footprints, List<Footprint> subclusters, List<Footprint> clusters)
     {
+        // Work on a copy of the material so runtime switches (texture on/off)
+        // never modify the material asset in the project.
+        if (waveformMaterial != null)
+        {
+            waveformMaterial = new Material(waveformMaterial);
+            waveformMaterial.SetFloat("_UseNoise", textureOn ? 1f : 0f);
+        }
+
         // Render radius multipliers (on the squared radius) are the ones the
         // per-object culling used before: clusters x100, sub-clusters x10.
         // Both strategies share the footprint level; only the aggregate levels differ.
@@ -166,7 +179,8 @@ public partial class WaveformVisualizer : MonoBehaviour
     {
         RectTransform anchor = toggleDataScale != null ? toggleDataScale.GetComponent<RectTransform>() : null;
         Canvas canvas = toggleDataScale != null ? toggleDataScale.GetComponentInParent<Canvas>() : null;
-        if ((aggregationDropdown == null || captureButton == null) && canvas == null)
+        if (canvas == null && (aggregationDropdown == null || captureButton == null ||
+                               textureDropdown == null || captureTextureButton == null))
         {
             Debug.LogWarning("No canvas found for the aggregation controls; assign them in the Inspector.");
             return;
@@ -200,6 +214,36 @@ public partial class WaveformVisualizer : MonoBehaviour
             CopyTextStyle(go, anchorText);
             Text label = go.GetComponentInChildren<Text>();
             if (label != null) label.text = "Capture comparison";
+        }
+        if (textureDropdown == null)
+        {
+            GameObject go = DefaultControls.CreateDropdown(resources);
+            go.name = "TextureDropdown";
+            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
+            textureDropdown = go.GetComponent<Dropdown>();
+            CopyTextStyle(go, anchorText);
+        }
+        if (captureTextureButton == null)
+        {
+            GameObject go = DefaultControls.CreateButton(resources);
+            go.name = "CaptureTextureButton";
+            PlaceBelow(go.GetComponent<RectTransform>(), anchor, canvas.transform, slot++);
+            captureTextureButton = go.GetComponent<Button>();
+            CopyTextStyle(go, anchorText);
+            Text label = go.GetComponentInChildren<Text>();
+            if (label != null) label.text = "Capture texture on/off";
+        }
+
+        if (textureDropdown != null)
+        {
+            textureDropdown.ClearOptions();
+            textureDropdown.AddOptions(new List<string> { "Texture on", "Texture off" });
+            textureDropdown.SetValueWithoutNotify(textureOn ? 0 : 1);
+            textureDropdown.onValueChanged.AddListener(v => SetTexture(v == 0));
+        }
+        if (captureTextureButton != null)
+        {
+            captureTextureButton.onClick.AddListener(() => { if (!capturing) StartCoroutine(CaptureTextureComparison()); });
         }
 
         if (aggregationDropdown != null)
@@ -370,7 +414,7 @@ public partial class WaveformVisualizer : MonoBehaviour
         {
             if (strategies == null) return "";
             string agg = gediVizState == 0 ? "-" : strategyNames[aggregationIndex];
-            return $"Aggregation: {agg} | Level: {LevelNames[gediVizState]}";
+            return $"Aggregation: {agg} | Level: {LevelNames[gediVizState]} | Texture: {(textureOn ? "on" : "off")}";
         }
     }
 
@@ -380,8 +424,27 @@ public partial class WaveformVisualizer : MonoBehaviour
     /// </summary>
     private System.Collections.IEnumerator CaptureComparison()
     {
-        capturing = true;
         int originalIndex = aggregationIndex;
+        // Footprints look the same under every strategy, so capture them once.
+        int count = gediVizState == 0 ? 1 : strategies.Length;
+        yield return CaptureVariants(count, SetAggregation, () => SetAggregation(originalIndex));
+    }
+
+    /// <summary>Saves the current view with the spindle texture on and then off.</summary>
+    private System.Collections.IEnumerator CaptureTextureComparison()
+    {
+        bool original = textureOn;
+        yield return CaptureVariants(2, v => SetTexture(v == 0), () => SetTexture(original));
+    }
+
+    /// <summary>
+    /// Shared capture loop: for each variant, applies it, waits for the frame to
+    /// render, and saves a PNG named after the site, level, aggregation and texture
+    /// state. Everything happens from the identical camera pose; UI is hidden.
+    /// </summary>
+    private System.Collections.IEnumerator CaptureVariants(int count, Action<int> apply, Action restore)
+    {
+        capturing = true;
 
         string folder = Path.Combine(GetDataFolder(), "captures");
         Directory.CreateDirectory(folder);
@@ -398,17 +461,16 @@ public partial class WaveformVisualizer : MonoBehaviour
         }
         FrameRateDisplay.SuppressDraw = hideUIDuringCapture;
 
-        // Footprints look the same under every strategy, so capture them once.
-        int count = gediVizState == 0 ? 1 : strategies.Length;
-        for (int s = 0; s < count; s++)
+        for (int v = 0; v < count; v++)
         {
-            SetAggregation(s);
-            yield return null;                 // let the tile changes apply
+            apply(v);
+            yield return null;                 // let the changes apply
             yield return new WaitForEndOfFrame();
 
             Texture2D shot = ScreenCapture.CaptureScreenshotAsTexture(captureSuperSize);
-            string agg = gediVizState == 0 ? "all" : strategyNames[s].ToLowerInvariant();
-            string file = Path.Combine(folder, $"{site}_{LevelNames[gediVizState]}_{agg}_{stamp}.png");
+            string agg = gediVizState == 0 ? "all" : strategyNames[aggregationIndex].ToLowerInvariant();
+            string tex = textureOn ? "texture-on" : "texture-off";
+            string file = Path.Combine(folder, $"{site}_{LevelNames[gediVizState]}_{agg}_{tex}_{stamp}.png");
             File.WriteAllBytes(file, shot.EncodeToPNG());
             Destroy(shot);
             Debug.Log("Saved capture: " + file);
@@ -416,8 +478,17 @@ public partial class WaveformVisualizer : MonoBehaviour
 
         foreach (Canvas canvas in hiddenCanvases) canvas.enabled = true;
         FrameRateDisplay.SuppressDraw = false;
-        SetAggregation(originalIndex);
+        restore();
         capturing = false;
+    }
+
+    /// <summary>Turns the spindles' noise texture on or off (runtime material copy only).</summary>
+    public void SetTexture(bool on)
+    {
+        textureOn = on;
+        if (waveformMaterial != null) waveformMaterial.SetFloat("_UseNoise", on ? 1f : 0f);
+        if (textureDropdown != null && textureDropdown.value != (on ? 0 : 1))
+            textureDropdown.SetValueWithoutNotify(on ? 0 : 1);
     }
 
     /// <summary>
