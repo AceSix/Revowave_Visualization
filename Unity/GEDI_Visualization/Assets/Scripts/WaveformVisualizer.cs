@@ -75,6 +75,26 @@ public partial class WaveformVisualizer : MonoBehaviour
 
     private static readonly string[] LevelNames = { "footprints", "clusters", "subclusters" };
 
+    // ---- Read-only state for the performance logger ----
+    public float DataLoadSeconds { get; private set; }
+    public float MeshBuildSeconds { get; private set; }
+    public float TerrainSeconds { get; private set; }
+    /// <summary>Spindle renderers (tiles, or single spindles with tiling off) enabled by the last culling pass.</summary>
+    public int ActiveRenderers { get; private set; }
+    public bool IsReady => strategies != null;
+    public bool IsCapturing => capturing;
+    public bool UsesTiles => useTiles;
+    public bool TextureOn => textureOn;
+    public int LevelCount => VIZ_NUM_STATES;
+    public int StrategyCount => strategies == null ? 0 : strategies.Length;
+    public int CurrentLevel => gediVizState;
+    public int CurrentAggregation => aggregationIndex;
+    public static string GetLevelName(int level) => LevelNames[level];
+    public string GetStrategyName(int index) => strategyNames[index];
+    public int GetSpindleCount(int aggregation, int level) => strategies[aggregation][level].spindleCount;
+    public int GetRendererCount(int aggregation, int level) => strategies[aggregation][level].tiles.Count;
+    private PerformanceLogger performanceLogger;
+
     void Start()
     {
         ScalableBufferManager.ResizeBuffers(0.75f, 0.75f);
@@ -89,17 +109,22 @@ public partial class WaveformVisualizer : MonoBehaviour
             Params.RevolutionResolution = appConfig.RevolutionResolution;
             Params.maxRenderDistance = appConfig.maxRenderDistance;
 
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
             dataManager.LoadData(appConfig);
+            DataLoadSeconds = (float)sw.Elapsed.TotalSeconds;
 
-
+            sw.Restart();
             VisualizeData(this.dataManager.GetFootprints(),
                           this.dataManager.GetSubclusters(),
                           this.dataManager.GetClusters());
+            MeshBuildSeconds = (float)sw.Elapsed.TotalSeconds;
 
+            sw.Restart();
             terrainManager.LoadTexture(appConfig.terrain_texture);
             terrainManager.LoadTandemX(appConfig.dem_file);
             terrainManager.CreateTerrainTandemX();
             terrainManager.CreateTerrainMeshDELNET(this.dataManager.GetFootprints());
+            TerrainSeconds = (float)sw.Elapsed.TotalSeconds;
 
             Camera mainCamera = Camera.main;
             if (mainCamera != null)
@@ -253,6 +278,20 @@ public partial class WaveformVisualizer : MonoBehaviour
         if (captureTextureButton == null && panel != null)
             captureTextureButton = AddMenuControl(DefaultControls.CreateButton(resources), "CaptureTextureButton", "Capture texture on/off", panel, controlSize, anchorText).GetComponent<Button>();
 
+        // Performance logger: record a camera path once, then run the benchmark over every condition.
+        performanceLogger = GetComponent<PerformanceLogger>();
+        if (performanceLogger == null) performanceLogger = gameObject.AddComponent<PerformanceLogger>();
+        performanceLogger.visualizer = this;
+        if (panel != null)
+        {
+            Button record = AddMenuControl(DefaultControls.CreateButton(resources), "RecordPathButton", "Record camera path", panel, controlSize, anchorText).GetComponent<Button>();
+            Button run = AddMenuControl(DefaultControls.CreateButton(resources), "RunBenchmarkButton", "Run benchmark", panel, controlSize, anchorText).GetComponent<Button>();
+            performanceLogger.recordLabel = record.GetComponentInChildren<Text>();
+            performanceLogger.runLabel = run.GetComponentInChildren<Text>();
+            record.onClick.AddListener(performanceLogger.ToggleRecording);
+            run.onClick.AddListener(performanceLogger.ToggleBenchmark);
+        }
+
         SetDeveloperMenu(false);
 
         if (textureDropdown != null)
@@ -405,14 +444,22 @@ public partial class WaveformVisualizer : MonoBehaviour
     void ChangeDataScale()
     {
         // Cycle through states: 0 -> 1 -> 2 -> 0
-        gediVizState = (gediVizState + 1) % VIZ_NUM_STATES;
-        Text buttonText = toggleDataScale.GetComponentInChildren<Text>();
+        SetLevel((gediVizState + 1) % VIZ_NUM_STATES);
+    }
 
-        switch (gediVizState)
+    /// <summary>Shows one level: 0 = footprints, 1 = clusters, 2 = sub-clusters.</summary>
+    public void SetLevel(int level)
+    {
+        gediVizState = level;
+        Text buttonText = toggleDataScale != null ? toggleDataScale.GetComponentInChildren<Text>() : null;
+        if (buttonText != null)
         {
-            case 0: buttonText.text = "Footprints"; break;
-            case 1: buttonText.text = "Clusters"; break;
-            case 2: buttonText.text = "Sub-Clusters"; break;
+            switch (gediVizState)
+            {
+                case 0: buttonText.text = "Footprints"; break;
+                case 1: buttonText.text = "Clusters"; break;
+                case 2: buttonText.text = "Sub-Clusters"; break;
+            }
         }
 
         UpdateVisibleObjects();
@@ -430,7 +477,7 @@ public partial class WaveformVisualizer : MonoBehaviour
         SetAggregation((aggregationIndex + 1) % strategies.Length);
     }
 
-    private void SetAggregation(int index)
+    public void SetAggregation(int index)
     {
         aggregationIndex = index;
         if (aggregationDropdown != null && aggregationDropdown.value != index)
@@ -533,6 +580,7 @@ public partial class WaveformVisualizer : MonoBehaviour
 
         Vector3 cameraPosition = Camera.main.transform.position;
         SpindleLevel activeLevel = strategies[aggregationIndex][gediVizState];
+        int active = 0;
 
         for (int l = 0; l < allLevels.Count; l++)
         {
@@ -556,8 +604,10 @@ public partial class WaveformVisualizer : MonoBehaviour
                 Renderer tile = level.tiles[t];
                 if (tile.enabled != inView)
                     tile.enabled = inView;
+                if (inView) active++;
             }
         }
+        ActiveRenderers = active;
     }
 
 
