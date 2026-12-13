@@ -34,7 +34,7 @@ def latex(df):
              r'Scene & Level & Aggregation & Texture & Spindles & Mean FPS & 1\% low FPS & Median ms & 99th pct ms \\',
              r'\midrule']
     for _, r in df.iterrows():
-        lines.append(f"{str(r.site).replace('_', chr(92) + '_')} &{level.get(r.level, r.level)} & {r.aggregation} & {r.texture} & "
+        lines.append(f"{str(r.site).replace('_', chr(92) + '_')} & {level.get(r.level, r.level)} & {r.aggregation} & {r.texture} & "
                      f"{int(r.spindles):,} & {r.mean_fps:.0f} & {r.low1pct_fps:.0f} & {r.median_ms:.2f} & {r.p99_ms:.2f} \\\\")
     lines += [r'\bottomrule', r'\end{tabular}']
     return '\n'.join(lines)
